@@ -7,35 +7,56 @@ const { authenticateToken, requireRole } = require('../middleware/auth');
 // Otherwise Express matches "my" as the :id param
 
 // GET /api/projects/my/projects - Get current user's projects (MUST BE FIRST)
-router.get('/my/projects', authenticateToken, async (req, res) => {
+router.get('/', async (req, res) => {
   try {
-    let query, params;
-    if (req.user.role === 'client') {
-      query = `
-        SELECT p.*,
-          (SELECT COUNT(*) FROM Bids b WHERE b.project_id = p.project_id) as bid_count,
-          (p.max_bids - (SELECT COUNT(*) FROM Bids b WHERE b.project_id = p.project_id)) as bids_remaining
-        FROM Projects p
-        WHERE p.client_id = ?
-        ORDER BY p.created_at DESC`;
-      params = [req.user.user_id];
-    } else {
-      query = `
-        SELECT p.*, b.status as bid_status, b.amount as bid_amount,
-          u.username as client_name,
-          (SELECT COUNT(*) FROM Bids b2 WHERE b2.project_id = p.project_id) as bid_count
-        FROM Projects p
-        JOIN Bids b ON p.project_id = b.project_id
-        JOIN Users u ON p.client_id = u.user_id
-        WHERE b.freelancer_id = ?
-        ORDER BY b.created_at DESC`;
-      params = [req.user.user_id];
+    let { category, status, search, page = 1, limit = 10 } = req.query;
+
+    page = parseInt(page) || 1;
+    limit = parseInt(limit) || 10;
+    const offset = (page - 1) * limit;
+
+    let query = `
+      SELECT p.*, u.username as client_name, u.avatar_url as client_avatar,
+      (SELECT COUNT(*) FROM Bids b WHERE b.project_id = p.project_id) as bid_count,
+      (p.max_bids - (SELECT COUNT(*) FROM Bids b WHERE b.project_id = p.project_id)) as bids_remaining
+      FROM Projects p
+      JOIN Users u ON p.client_id = u.user_id
+      WHERE 1=1
+    `;
+
+    let params = [];
+
+    if (category && category !== 'All') {
+      query += ` AND p.category = ?`;
+      params.push(category);
     }
+
+    if (status && status !== 'All') {
+      query += ` AND p.status = ?`;
+      params.push(status);
+    }
+
+    if (search) {
+      query += ` AND (p.title LIKE ? OR p.description LIKE ?)`;
+      params.push(`%${search}%`, `%${search}%`);
+    }
+
+    query += ` ORDER BY p.created_at DESC LIMIT ${limit} OFFSET ${offset}`;
+
     const [projects] = await db.execute(query, params);
-    res.json({ success: true, projects });
+
+    res.json({
+      success: true,
+      projects
+    });
+
   } catch (err) {
-    console.error('my/projects error:', err);
-    res.status(500).json({ success: false, message: 'Server error', error: err.message });
+    console.error('GET /projects error:', err);
+    res.status(500).json({
+      success: false,
+      message: 'Server error',
+      error: err.message
+    });
   }
 });
 
